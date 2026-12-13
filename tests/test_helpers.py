@@ -10,6 +10,7 @@ from custom_components.stateful_scenes.const import DOMAIN
 from custom_components.stateful_scenes.helpers import (
     _get_device_entities,
     async_cleanup_orphaned_entities,
+    async_migrate_device_identifiers,
 )
 
 
@@ -112,3 +113,55 @@ async def test_async_cleanup_orphaned_entities_no_matching_entities(
     entry.add_to_hass(hass)
 
     await async_cleanup_orphaned_entities(hass, DOMAIN, entry.entry_id, set())
+
+
+async def test_migrate_device_identifiers_updates_legacy_device_in_place(
+    hass: HomeAssistant,
+):
+    """A one-item identifier becomes (domain, scene_id) on the same device."""
+    entry = MockConfigEntry(domain=DOMAIN, title="Test Entry")
+    entry.add_to_hass(hass)
+
+    dr = device_registry.async_get(hass)
+    legacy = dr.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={("1001",)},
+        name="Legacy Scene",
+    )
+    current = dr.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, "1002")},
+        name="Current Scene",
+    )
+
+    async_migrate_device_identifiers(hass, DOMAIN, entry.entry_id)
+
+    migrated = dr.async_get(legacy.id)
+    assert migrated is not None
+    assert migrated.identifiers == {(DOMAIN, "1001")}
+    assert dr.async_get(current.id).identifiers == {(DOMAIN, "1002")}
+
+
+async def test_migrate_device_identifiers_removes_legacy_device_on_collision(
+    hass: HomeAssistant,
+):
+    """A legacy device is removed when a migrated twin already exists."""
+    entry = MockConfigEntry(domain=DOMAIN, title="Test Entry")
+    entry.add_to_hass(hass)
+
+    dr = device_registry.async_get(hass)
+    legacy = dr.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={("1001",)},
+        name="Legacy Scene",
+    )
+    current = dr.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, "1001")},
+        name="Current Scene",
+    )
+
+    async_migrate_device_identifiers(hass, DOMAIN, entry.entry_id)
+
+    assert dr.async_get(legacy.id) is None
+    assert dr.async_get(current.id).identifiers == {(DOMAIN, "1001")}

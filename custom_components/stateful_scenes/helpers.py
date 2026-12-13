@@ -3,7 +3,7 @@
 import logging
 from typing import Any
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import area_registry, device_registry, entity_registry
 from homeassistant.helpers.template.states import _get_state
 
@@ -83,6 +83,51 @@ def _get_device_entities(er: entity_registry.EntityRegistry, device_id: str) -> 
     return entity_registry.async_entries_for_device(
         er, device_id, include_disabled_entities=True
     )
+
+
+@callback
+def async_migrate_device_identifiers(
+    hass: HomeAssistant, domain: str, entry_id: str
+) -> None:
+    """Give this entry's devices identifiers in the (domain, scene_id) form.
+
+    Earlier versions registered devices with a one-item identifier such as
+    ("1728490895769",). Home Assistant expects (domain, id) pairs, and other
+    integrations that read the device registry fail on the old form. Updating
+    the identifiers in place keeps each device's id, so automations, areas
+    and dashboards that point at the device keep working.
+    """
+    dr = device_registry.async_get(hass)
+
+    for device in device_registry.async_entries_for_config_entry(dr, entry_id):
+        if all(len(identifier) >= 2 for identifier in device.identifiers):
+            continue
+
+        new_identifiers = {
+            (domain, identifier[0]) if len(identifier) == 1 else identifier
+            for identifier in device.identifiers
+        }
+        try:
+            dr.async_update_device(device.id, new_identifiers=new_identifiers)
+        except device_registry.DeviceIdentifierCollisionError:
+            # A device with the new identifiers already exists, so this one
+            # is a leftover. Removing it lets the entities attach to the
+            # other device when the platforms set up.
+            _LOGGER.info(
+                "Removing device %s (name: %s) with outdated identifiers, "
+                "replaced by an existing device",
+                device.id,
+                device.name,
+            )
+            dr.async_remove_device(device.id)
+            continue
+
+        _LOGGER.debug(
+            "Migrated identifiers of device %s (name: %s) to %s",
+            device.id,
+            device.name,
+            new_identifiers,
+        )
 
 
 async def async_cleanup_orphaned_entities(

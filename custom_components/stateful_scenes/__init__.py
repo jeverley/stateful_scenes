@@ -23,7 +23,10 @@ from .const import (
 )
 from .discovery import DiscoveryManager
 from .StatefulScenes import Hub, Scene
-from .helpers import async_cleanup_orphaned_entities
+from .helpers import (
+    async_cleanup_orphaned_entities,
+    async_migrate_device_identifiers,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -57,6 +60,11 @@ def _get_registered_scene_ids(hass: HomeAssistant, exclude_entry_id: str) -> set
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up this integration using UI."""
     hass.data.setdefault(DOMAIN, {})
+
+    # Runs before the platforms set up, so their device info matches the
+    # migrated devices instead of creating new ones.
+    async_migrate_device_identifiers(hass, DOMAIN, entry.entry_id)
+
     is_hub = entry.data.get("hub", None)
 
     if is_hub is None:

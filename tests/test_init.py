@@ -43,6 +43,46 @@ async def test_async_setup_entry_hub(
     assert hub.scenes[1].name == "Test Scene 2"
 
 
+async def test_async_setup_entry_migrates_legacy_device_identifiers(
+    hass: HomeAssistant, mock_config_entry_hub: MockConfigEntry, mock_scene_entities
+):
+    """Setup moves legacy devices to (domain, scene_id) and keeps their ids."""
+    er = entity_registry.async_get(hass)
+    dr = device_registry.async_get(hass)
+
+    legacy = dr.async_get_or_create(
+        config_entry_id=mock_config_entry_hub.entry_id,
+        identifiers={("1001",)},
+        name="Test Scene 1",
+    )
+    switch = er.async_get_or_create(
+        domain="switch",
+        platform=DOMAIN,
+        unique_id="stateful_1001",
+        config_entry=mock_config_entry_hub,
+        device_id=legacy.id,
+    )
+
+    await hass.config_entries.async_setup(mock_config_entry_hub.entry_id)
+    await hass.async_block_till_done()
+
+    devices = device_registry.async_entries_for_config_entry(
+        dr, mock_config_entry_hub.entry_id
+    )
+    assert all(
+        len(identifier) == 2
+        for device in devices
+        for identifier in device.identifiers
+    )
+    migrated = dr.async_get(legacy.id)
+    assert migrated is not None
+    assert migrated.identifiers == {(DOMAIN, "1001")}
+    assert er.async_get(switch.entity_id).device_id == legacy.id
+    assert [
+        device.id for device in devices if (DOMAIN, "1001") in device.identifiers
+    ] == [legacy.id]
+
+
 async def test_hub_recaptured_definition_persists_and_updates_switch(
     hass: HomeAssistant,
     mock_config_entry_hub: MockConfigEntry,
